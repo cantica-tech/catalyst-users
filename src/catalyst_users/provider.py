@@ -146,7 +146,14 @@ class Provider(Protocol):
     # the directory, for the CLI's users/groups/roles commands (id-DIR-000001..000004)
     def directory(self) -> Any: ...
     def provision_roles(
-        self, roles: list[dict[str, Any]], catalyst_client: str, login_clients: tuple[str, ...]
+        self,
+        roles: list[dict[str, Any]],
+        catalyst_client: str,
+        login_clients: tuple[str, ...],
+        *,
+        exact: bool = False,
+        plan: bool = False,
+        criterion: str | None = None,
     ) -> Any: ...
     def import_users(self, users: list[dict[str, Any]], roles: list[dict[str, Any]]) -> Any: ...
 
