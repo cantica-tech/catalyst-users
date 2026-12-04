@@ -1,5 +1,28 @@
 # Changelog
 
+## Unreleased
+
+- Added: `catalyst-users roles provision --exact` (REQ-000017, `id-PROVIDER-000012`). Each role the roles document
+  gives an `owner` is taken back to exactly the grants the document gives it. This is catalyst's
+  `catalyst role document` since kernel 0.130.0, each role under its owner (`fw-IDENTITY-000020`). `--exact` never
+  deletes a realm role, a client role, a person, a group or a membership, and never touches a role without an
+  `owner`. `--exact --plan` lists what it would remove and writes nothing; `--plan` alone is refused. Without
+  `--exact`, provisioning still only adds (`id-PROVIDER-000003`).
+- Added: `catalyst-users roles provision --criterion NAME` (REQ-000017, `id-PROVIDER-000010`) creates the
+  criterion's groups from the roles document: one `criteria/NAME/<role id>s` per role (an id ending in `s` is not
+  pluralised again), each holding its role. `catalyst-admin` and a criterion-scoped role get none. Groups are only
+  added. The criterion must exist (`criteria add`).
+- Added: `catalyst-users deploy bundle DIR` (REQ-000017, `id-PROVIDER-000011`) writes a server provider's deploy kit
+  without reaching the host:
+  - the provisioning image's build context and `deploy/`'s files;
+  - a `deploy/.env` from the answers: `--hostname`, which must be https behind the reverse proxy, the catalyst
+    admin, and `--criterion`. It holds no secret;
+  - the three secret files, `0600` in a `0700` directory, each kept if already there.
+
+  The bundle directory is `0700`. The command prints the steps to run on the host, the reverse proxy and TLS
+  included, and never a secret. Wrong answers are refused before anything is written. It runs from a catalyst-users
+  checkout, which ships the kit.
+
 ## 0.11.1 — 2026-11-01
 
 - Fixed: on Windows, a password command whose path has backslashes (`C:\Tools\pw.exe`) lost them, since the

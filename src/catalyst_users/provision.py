@@ -12,7 +12,17 @@ A role scoped to a criterion (`"scope": "criterion"`, the `criterion-admin`) is 
 (id-DIR-000005).
 
 The catalyst client is created if missing, and each login client gets the mapper that puts the catalyst client's
-roles into userinfo, the access token and introspection. Everything is added if missing; nothing is deleted.
+roles into userinfo, the access token and introspection. Everything is added if missing; nothing is deleted, with one
+exception:
+
+- `exact` (id-PROVIDER-000012): each role the document gives an `owner` (catalyst's `catalyst role document`,
+  fw-IDENTITY-000020) loses the grants of the catalyst client that the document does not give it, so it holds exactly
+  what its owner declares. No realm role, client role, person, group or membership is deleted, and a role without an
+  `owner` is not touched. With `plan`, nothing is written at all: the report lists what `exact` would remove.
+
+With `criterion` (id-PROVIDER-000010), the criterion's groups follow the roles of the document: one group
+`/criteria/<name>/<role id>s` per role, holding that role, beside its `admins` group; `catalyst-admin` (realm-wide) and
+a role scoped to a criterion (the `admins` group's `criterion-admin`) get none. Groups are added, never deleted.
 """
 
 from __future__ import annotations
@@ -57,10 +67,29 @@ def grants_of(role: dict[str, Any]) -> list[str]:
     return sorted(out)
 
 
+# The kernel's realm-wide administrator role: it holds every grant everywhere, so it has no per-criterion group.
+REALM_ADMIN = "catalyst-admin"
+
+
 @dataclass
 class Report:
+    """What provisioning did: `created` and `kept` as before; `removed`, each grant `exact` took back (or, with `plan`,
+    would take back), as `<role>: <grant>`."""
+
     created: list[str] = field(default_factory=list)
     kept: list[str] = field(default_factory=list)
+    removed: list[str] = field(default_factory=list)
+
+
+def group_name(rid: str) -> str:
+    """A role's group name in a criterion: its id in the plural (`developers`); an id ending in `s` stays as it is."""
+    return rid if rid.endswith("s") else f"{rid}s"
+
+
+def has_group(role: dict[str, Any]) -> bool:
+    """Whether a role of the document gets a group in a criterion: every role but the realm-wide administrator and a
+    role scoped to a criterion, whose holders are the criterion's `admins` group (id-DIR-000005)."""
+    return role_id(role) != REALM_ADMIN and str(role.get("scope") or "") != "criterion"
 
 
 def _q(name: str) -> str:
@@ -157,13 +186,84 @@ def _realm_role(admin: KeycloakAdmin, rid: str, display: str, report: Report) ->
         report.created.append(f"role {rid}")
 
 
+def _stale_grants(admin: KeycloakAdmin, client: dict[str, Any], role: dict[str, Any]) -> list[dict[str, Any]]:
+    """The catalyst client's roles in the composites of `role`'s realm role that the document does not give it."""
+    try:
+        composites = admin._call("GET", f"/roles/{_q(role_id(role))}/composites").json()
+    except NotFoundError:
+        return []
+    wanted = set(grants_of(role))
+    return [
+        c
+        for c in composites
+        if c.get("clientRole") and c.get("containerId") == client.get("id") and c.get("name") not in wanted
+    ]
+
+
+def take_back(
+    admin: KeycloakAdmin, roles: list[dict[str, Any]], catalyst_client: str, report: Report, plan: bool
+) -> None:
+    """`exact` (id-PROVIDER-000012): each owned role loses the catalyst client's grants its document does not give
+    it. With `plan`, only the report changes."""
+    client = _client(admin, catalyst_client)
+    if client is None:
+        return
+    for role in roles:
+        if not role.get("owner"):
+            continue
+        stale = _stale_grants(admin, client, role)
+        if not stale:
+            continue
+        report.removed += [f"{role_id(role)}: {c['name']}" for c in stale]
+        if not plan:
+            admin._call("DELETE", f"/roles/{_q(role_id(role))}/composites", body=stale)
+
+
+def criterion_groups(admin: KeycloakAdmin, roles: list[dict[str, Any]], criterion: str, report: Report) -> None:
+    """id-PROVIDER-000010: one group per role of the document in `criterion`, holding that role, added only. The
+    criterion must exist (`criteria add`), so its groups sit beside its `admins` group."""
+    from catalyst_users.provider import CRITERIA_GROUP, ProviderError, criterion_name
+
+    base = f"{CRITERIA_GROUP}/{criterion_name(criterion)}"
+    try:
+        admin.group(f"{base}/admins")
+    except NotFoundError:
+        raise ProviderError(
+            f"no criterion {criterion}: add it first (`catalyst-users criteria add {criterion}`)"
+        ) from None
+    for role in roles:
+        if not has_group(role):
+            continue
+        rid = role_id(role)
+        path = f"{base}/{group_name(rid)}"
+        try:
+            group = admin.group(path)
+            report.kept.append(f"group {path}")
+        except NotFoundError:
+            group = admin.create_group(path)
+            report.created.append(f"group {path}")
+        if rid not in group.roles:
+            admin.grant_role_to_group(path, rid)
+            report.created.append(f"{rid} on {path}")
+
+
 def provision(
     admin: KeycloakAdmin,
     roles: list[dict[str, Any]],
     catalyst_client: str = "catalyst",
     login_clients: tuple[str, ...] = ("catalyst-cli",),
+    *,
+    exact: bool = False,
+    plan: bool = False,
+    criterion: str | None = None,
 ) -> Report:
+    """Write the roles document (see the module docstring). `plan` needs `exact` and writes nothing."""
     report = Report()
+    if plan:
+        if not exact:
+            raise ValueError("--plan shows what --exact would remove: pass both")
+        take_back(admin, roles, catalyst_client, report, plan=True)
+        return report
     client = ensure_client(admin, catalyst_client, report)
     for login in login_clients:
         ensure_mapper(admin, login, catalyst_client, report)
@@ -173,6 +273,10 @@ def provision(
         reps = [_client_role(admin, client, g, report) for g in grants_of(role)]
         if reps:
             admin._call("POST", f"/roles/{_q(rid)}/composites", body=reps)
+    if exact:
+        take_back(admin, roles, catalyst_client, report, plan=False)
+    if criterion:
+        criterion_groups(admin, roles, criterion, report)
     return report
 
 

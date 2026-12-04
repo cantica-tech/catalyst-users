@@ -18,6 +18,27 @@ part of this deployment.
 
 `secrets/` and `.env` are never committed (the repository's `.gitignore`).
 
+## Generating the bundle
+
+`catalyst-users deploy bundle DIR` writes all of this into `DIR` from a catalyst-users checkout, without reaching the
+host (`id-PROVIDER-000011`):
+
+```sh
+uv run catalyst-users deploy bundle ../identity-bundle --hostname https://id.example.com \
+  --admin ada --admin-email ada@example.com --admin-first-name Ada --admin-last-name Lovelace \
+  --criterion catalyst --criterion catalyst-ui
+```
+
+The bundle holds:
+
+- the provisioning image's build context;
+- these files, with `.env` written from the answers;
+- the three secret files, `0600`, generated as `make-secrets.sh` generates them. A secret file already there is kept.
+
+The directory is `0700`. It prints the steps below, the reverse proxy included, and never a secret: the catalyst
+admin's password is in `deploy/secrets/catalyst_admin_password`. Copy the directory to the host, then start at
+`docker compose up` below; `.env` and the secrets are already in place.
+
 ## Steps
 
 ```sh
@@ -43,7 +64,12 @@ bootstrap admin; restrict it at the proxy if the host is public.
 2. `catalyst-users login --password` as the admin, the password on standard input from the secret file: a
    container has no browser for the device flow.
 3. `catalyst-users roles provision keycloak/catalyst-roles.json`: catalyst's roles, their grants and the claim
-   mapper. Adds, never deletes.
+   mapper. Adds, never deletes. Two options:
+   - `--exact` also takes each role the document gives an `owner` back to exactly the grants the document gives it
+     (`id-PROVIDER-000012`). It never deletes a role, a person, a group or a membership. `--exact --plan` lists
+     what it would remove and writes nothing.
+   - `--criterion NAME` also creates the criterion's role groups, `criteria/NAME/<role id>s`, each holding its role
+     (`id-PROVIDER-000010`).
 4. `keycloak/sync_clients.py`: clients the definition declares and the realm lacks, for a definition that grew
    since the realm was created.
 5. `catalyst-users whoami --system`: the smoke test, and what catalyst will see.

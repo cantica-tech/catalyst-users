@@ -180,3 +180,68 @@ def test_setup_creates_a_realm_and_its_admin_then_only_signs_in(monkeypatch):
         headers = {"Authorization": f"Bearer {bootstrap_token()}"}
         deleting = urllib.request.Request(url, method="DELETE", headers=headers)  # noqa: S310 - loopback test server
         urllib.request.urlopen(deleting, timeout=10).close()  # noqa: S310
+
+
+def test_exact_and_criterion_groups_replay_the_0_130_cleanup_in_a_throwaway_realm():
+    """REQ-000017 (id-PROVIDER-000012, id-PROVIDER-000010): a module role provisioned with a kernel grant, as before
+    catalyst 0.130.0, loses it to `--exact` and keeps its own; `--plan` changes nothing; a criterion gets one group per
+    role of its document, `catalyst-admin` and `criterion-admin` none. In its own realm, deleted after."""
+    from catalyst_users import provision
+    from catalyst_users.config import Settings
+
+    realm = f"it-exact-{secrets.token_hex(4)}"
+    headers = {"Authorization": f"Bearer {bootstrap_token()}", "Content-Type": "application/json"}
+
+    def master(method: str, path: str, body: object) -> None:
+        req = urllib.request.Request(  # noqa: S310 - loopback test server
+            f"{SERVER}/admin/realms{path}", method=method, headers=headers, data=json.dumps(body).encode()
+        )
+        urllib.request.urlopen(req, timeout=10).close()  # noqa: S310
+
+    before = [  # a module role holding a kernel grant, as the kernel's template gave it before 0.130.0
+        {
+            "name": "Tech Lead / Architect",
+            "id": "tech-lead",
+            "actions": ["/create-adr", "/rule"],
+            "reconciliation": "full",
+        }
+    ]
+    document = [
+        {"name": "Contributor", "id": "contributor", "owner": "kernel", "actions": ["/create"], "reconciliation": "propose"},
+        {"name": "Admin", "id": "catalyst-admin", "owner": "kernel", "actions": ["*"], "reconciliation": "full"},
+        {"name": "Criterion Admin", "id": "criterion-admin", "owner": "kernel", "scope": "criterion", "actions": ["*"],
+         "reconciliation": "full"},
+        {"name": "Tech Lead / Architect", "id": "tech-lead", "owner": "software-engineering",
+         "actions": ["/create-adr"], "reconciliation": "full"},
+    ]  # fmt: skip
+    try:
+        master("POST", "", {"realm": realm, "enabled": True})
+        master("POST", f"/{realm}/clients", {"clientId": "catalyst-cli", "publicClient": True})
+        admin = KeycloakAdmin(Settings(server_url=SERVER, realm=realm), bootstrap_token)
+
+        def grants(rid: str) -> set[str]:
+            return {c["name"] for c in admin._call("GET", f"/roles/{rid}/composites").json() if c.get("clientRole")}
+
+        provision.provision(admin, before)
+        assert grants("tech-lead") == {"cmd:create-adr", "cmd:rule", "reconcile:full"}
+        plan = provision.provision(admin, document, exact=True, plan=True)
+        assert plan.removed == ["tech-lead: cmd:rule"] and "cmd:rule" in grants("tech-lead")
+        done = provision.provision(admin, document, exact=True)
+        assert done.removed == ["tech-lead: cmd:rule"]
+        assert grants("tech-lead") == {"cmd:create-adr", "reconcile:full"}
+        assert grants("contributor") == {"cmd:create", "reconcile:propose"}
+        assert {r for r, _ in admin.roles()} >= {"contributor", "tech-lead", "catalyst-admin", "criterion-admin"}
+
+        admin.create_group("/criteria/acme/admins")
+        provision.provision(admin, document, criterion="acme")
+        assert admin.group("/criteria/acme/contributors").roles == ("contributor",)
+        assert admin.group("/criteria/acme/tech-leads").roles == ("tech-lead",)
+        names = {g.path for g in admin.groups()}
+        assert "/criteria/acme/catalyst-admins" not in names and "/criteria/acme/criterion-admins" not in names
+        again = provision.provision(admin, document, criterion="acme")
+        assert not [c for c in again.created if c.startswith(("group", "contributor on", "tech-lead on"))]
+    finally:
+        deleting = urllib.request.Request(  # noqa: S310 - loopback test server
+            f"{SERVER}/admin/realms/{realm}", method="DELETE", headers={"Authorization": headers["Authorization"]}
+        )
+        urllib.request.urlopen(deleting, timeout=10).close()  # noqa: S310
