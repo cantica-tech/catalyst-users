@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## 0.12.0 — 2026-12-04
+
+Roles under their owner (catalyst 0.130.0, fw-IDENTITY-000020): provisioning that takes an owned role's grants
+back, a criterion's role groups, and a server bundle generated without reaching the host (REQ-000017).
 
 - Added: `catalyst-users roles provision --exact` (REQ-000017, `id-PROVIDER-000012`). Each role the roles document
   gives an `owner` is taken back to exactly the grants the document gives it. This is catalyst's
