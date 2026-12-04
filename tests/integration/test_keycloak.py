@@ -119,31 +119,38 @@ def test_fastapi_with_real_tokens(settings):
 
 
 def test_provisioned_grants_reach_the_token(settings):
+    """id-PROVIDER-000003 and catalyst fw-IDENTITY-000020: the repository's roles document, as catalyst's `catalyst
+    role document` composes it (the kernel's overarching roles, then each module's own, each under its `owner`), is
+    provisioned with `exact`, so each owned role holds exactly its owner's grants; those grants reach the token. It is
+    the document the dev realm already holds, so provisioning it again changes nothing there."""
     from catalyst_users import provision
     from catalyst_users.provider import whoami_from_claims
 
-    roles = [
-        {
-            "name": "Tech Lead / Architect",
-            "id": "tech-lead",
-            "actions": ["/create", "/freeze"],
-            "reconciliation": "full",
-        },
-        {"name": "Release Manager", "id": "release-manager", "actions": ["/share"], "reconciliation": "full"},
-        {"name": "Developer", "id": "developer", "actions": ["/create", "/status"], "reconciliation": "propose"},
-    ]
+    document = json.loads((Path(__file__).resolve().parents[2] / "keycloak" / "catalyst-roles.json").read_text())
+    roles = document["roles"]
+    by_id = {r["id"]: r for r in roles}
+    assert {r["owner"] for r in roles} >= {"kernel"} and all(r.get("owner") for r in roles)
     admin = KeycloakAdmin(settings, bootstrap_token)
-    provision.provision(admin, roles, login_clients=("catalyst-cli", "catalyst-tests"))
-    again = provision.provision(admin, roles, login_clients=("catalyst-cli", "catalyst-tests"))
-    assert again.created == []  # idempotent
-    bob = OIDCClient(settings).userinfo(password_token("bob"))  # maintainers: tech-lead, release-manager
-    who = whoami_from_claims(bob, settings.issuer, "catalyst")
-    assert {"create", "freeze", "share"} <= set(who.commands) and who.reconciliation == "full"
+    provision.provision(admin, roles, login_clients=("catalyst-cli", "catalyst-tests"), exact=True)
+    again = provision.provision(admin, roles, login_clients=("catalyst-cli", "catalyst-tests"), exact=True)
+    assert again.created == [] and again.removed == []  # idempotent, and nothing left to take back
+
+    for rid in ("tech-lead", "developer", "release-manager", "contributor"):
+        held = {c["name"] for c in admin._call("GET", f"/roles/{rid}/composites").json() if c.get("clientRole")}
+        assert held == set(provision.grants_of(by_id[rid])), rid  # exactly what its owner declares
+    module_roles = [r for r in roles if r["owner"] != "kernel"]
+    kernel_commands = {"rule", "freeze", "reconcile", "share", "sync-framework", "migrate-definition"}
+    for role in module_roles:  # a module's role grants only the module's commands (fw-IDENTITY-000020)
+        assert not {g[4:] for g in provision.grants_of(role)} & kernel_commands, role["id"]
+
+    bob = whoami_from_claims(OIDCClient(settings).userinfo(password_token("bob")), settings.issuer, "catalyst")
+    # maintainers: tech-lead (software-engineering) and release-manager (kernel)
+    assert {"create-adr", "share", "sync-framework"} <= set(bob.commands) and bob.reconciliation == "full"
     alice = whoami_from_claims(OIDCClient(settings).userinfo(password_token("alice")), settings.issuer, "catalyst")
-    # provisioning only adds (id-PROVIDER-000003): a realm holding catalyst's own roles gives a developer more, but
-    # never what only a tech lead or a release manager holds
-    assert {"create", "status"} <= set(alice.commands) and not {"freeze", "share"} & set(alice.commands)
-    assert alice.reconciliation == "propose"
+    # developers: developer (software-engineering) grants its own commands, never a Rule Steward's or a Release
+    # Manager's
+    assert {"create-bug", "create-test"} <= set(alice.commands)
+    assert not {"freeze", "rule", "share", "sync-framework"} & set(alice.commands)
 
 
 def test_setup_creates_a_realm_and_its_admin_then_only_signs_in(monkeypatch):
@@ -179,4 +186,69 @@ def test_setup_creates_a_realm_and_its_admin_then_only_signs_in(monkeypatch):
         url = f"{SERVER}/admin/realms/{realm}"
         headers = {"Authorization": f"Bearer {bootstrap_token()}"}
         deleting = urllib.request.Request(url, method="DELETE", headers=headers)  # noqa: S310 - loopback test server
+        urllib.request.urlopen(deleting, timeout=10).close()  # noqa: S310
+
+
+def test_exact_and_criterion_groups_replay_the_0_130_cleanup_in_a_throwaway_realm():
+    """REQ-000017 (id-PROVIDER-000012, id-PROVIDER-000010): a module role provisioned with a kernel grant, as before
+    catalyst 0.130.0, loses it to `--exact` and keeps its own; `--plan` changes nothing; a criterion gets one group per
+    role of its document, `catalyst-admin` and `criterion-admin` none. In its own realm, deleted after."""
+    from catalyst_users import provision
+    from catalyst_users.config import Settings
+
+    realm = f"it-exact-{secrets.token_hex(4)}"
+    headers = {"Authorization": f"Bearer {bootstrap_token()}", "Content-Type": "application/json"}
+
+    def master(method: str, path: str, body: object) -> None:
+        req = urllib.request.Request(  # noqa: S310 - loopback test server
+            f"{SERVER}/admin/realms{path}", method=method, headers=headers, data=json.dumps(body).encode()
+        )
+        urllib.request.urlopen(req, timeout=10).close()  # noqa: S310
+
+    before = [  # a module role holding a kernel grant, as the kernel's template gave it before 0.130.0
+        {
+            "name": "Tech Lead / Architect",
+            "id": "tech-lead",
+            "actions": ["/create-adr", "/rule"],
+            "reconciliation": "full",
+        }
+    ]
+    document = [
+        {"name": "Contributor", "id": "contributor", "owner": "kernel", "actions": ["/create"], "reconciliation": "propose"},
+        {"name": "Admin", "id": "catalyst-admin", "owner": "kernel", "actions": ["*"], "reconciliation": "full"},
+        {"name": "Criterion Admin", "id": "criterion-admin", "owner": "kernel", "scope": "criterion", "actions": ["*"],
+         "reconciliation": "full"},
+        {"name": "Tech Lead / Architect", "id": "tech-lead", "owner": "software-engineering",
+         "actions": ["/create-adr"], "reconciliation": "full"},
+    ]  # fmt: skip
+    try:
+        master("POST", "", {"realm": realm, "enabled": True})
+        master("POST", f"/{realm}/clients", {"clientId": "catalyst-cli", "publicClient": True})
+        admin = KeycloakAdmin(Settings(server_url=SERVER, realm=realm), bootstrap_token)
+
+        def grants(rid: str) -> set[str]:
+            return {c["name"] for c in admin._call("GET", f"/roles/{rid}/composites").json() if c.get("clientRole")}
+
+        provision.provision(admin, before)
+        assert grants("tech-lead") == {"cmd:create-adr", "cmd:rule", "reconcile:full"}
+        plan = provision.provision(admin, document, exact=True, plan=True)
+        assert plan.removed == ["tech-lead: cmd:rule"] and "cmd:rule" in grants("tech-lead")
+        done = provision.provision(admin, document, exact=True)
+        assert done.removed == ["tech-lead: cmd:rule"]
+        assert grants("tech-lead") == {"cmd:create-adr", "reconcile:full"}
+        assert grants("contributor") == {"cmd:create", "reconcile:propose"}
+        assert {r for r, _ in admin.roles()} >= {"contributor", "tech-lead", "catalyst-admin", "criterion-admin"}
+
+        admin.create_group("/criteria/acme/admins")
+        provision.provision(admin, document, criterion="acme")
+        assert admin.group("/criteria/acme/contributors").roles == ("contributor",)
+        assert admin.group("/criteria/acme/tech-leads").roles == ("tech-lead",)
+        names = {g.path for g in admin.groups()}
+        assert "/criteria/acme/catalyst-admins" not in names and "/criteria/acme/criterion-admins" not in names
+        again = provision.provision(admin, document, criterion="acme")
+        assert not [c for c in again.created if c.startswith(("group", "contributor on", "tech-lead on"))]
+    finally:
+        deleting = urllib.request.Request(  # noqa: S310 - loopback test server
+            f"{SERVER}/admin/realms/{realm}", method="DELETE", headers={"Authorization": headers["Authorization"]}
+        )
         urllib.request.urlopen(deleting, timeout=10).close()  # noqa: S310

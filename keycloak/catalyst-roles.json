@@ -1,105 +1,165 @@
 {
   "roles": [
     {
-      "name": "Product Owner",
+      "name": "Contributor",
+      "id": "contributor",
       "actions": [
-        "create the active module's planning and new-work artifacts",
-        "approve/prioritize new work",
+        "create and change the active modules' artifacts",
         "/create",
         "/status",
         "/adopt",
-        "/journal"
+        "/journal",
+        "/run-analysis"
       ],
       "reconciliation": "propose",
-      "id": "product-owner"
+      "owner": "kernel"
     },
     {
-      "name": "Scrum Master / Delivery Lead",
-      "actions": [
-        "review the active module's open work",
-        "/status",
-        "/journal"
-      ],
-      "reconciliation": "propose",
-      "id": "scrum-master"
-    },
-    {
-      "name": "Tech Lead / Architect",
+      "name": "Rule Steward",
+      "id": "rule-steward",
       "actions": [
         "approve rule changes and new domains",
-        "vet a development artifact's rule target(s)",
-        "/create",
-        "/status",
-        "/adopt",
-        "/journal",
+        "/rule",
         "/freeze",
         "/migrate-definition",
-        "/run-analysis"
-      ],
-      "reconciliation": "full",
-      "id": "tech-lead"
-    },
-    {
-      "name": "Developer",
-      "actions": [
-        "create the active module's development artifacts (implementation-driven)",
-        "implement the active module's development artifacts",
-        "/create",
-        "/status",
-        "/adopt",
-        "/journal",
-        "/run-analysis"
-      ],
-      "reconciliation": "propose",
-      "id": "developer"
-    },
-    {
-      "name": "QA / Tester",
-      "actions": [
-        "report defects through the active module's development artifacts",
-        "verify a rule's verification coverage",
+        "/run-analysis",
+        "/reconcile",
         "/create",
         "/status",
         "/adopt",
         "/journal"
       ],
-      "reconciliation": "propose",
-      "id": "qa"
-    },
-    {
-      "name": "Stakeholder",
-      "actions": [
-        "propose ideas and planning items to the active module"
-      ],
-      "reconciliation": "none",
-      "id": "stakeholder"
+      "reconciliation": "full",
+      "owner": "kernel"
     },
     {
       "name": "Release Manager",
+      "id": "release-manager",
       "actions": [
         "/sync-framework",
         "/share",
-        "cutting releases"
+        "/reconcile",
+        "/status",
+        "/journal"
       ],
       "reconciliation": "full",
-      "id": "release-manager"
+      "owner": "kernel"
+    },
+    {
+      "name": "Observer",
+      "id": "observer",
+      "actions": [
+        "read the criterion",
+        "propose changes for others to make"
+      ],
+      "reconciliation": "none",
+      "owner": "kernel"
     },
     {
       "name": "Admin",
+      "id": "catalyst-admin",
       "actions": [
         "*"
       ],
       "reconciliation": "full",
-      "id": "catalyst-admin"
+      "owner": "kernel"
     },
     {
       "name": "Criterion Admin",
+      "id": "criterion-admin",
+      "scope": "criterion",
       "actions": [
         "*"
       ],
       "reconciliation": "full",
-      "id": "criterion-admin",
-      "scope": "criterion"
+      "owner": "kernel"
+    },
+    {
+      "name": "Product Owner",
+      "id": "product-owner",
+      "owner": "software-engineering",
+      "actions": [
+        "approve and prioritize requirements",
+        "/create-req",
+        "/create-requirement",
+        "/create-feature",
+        "/roadmap",
+        "/show-backlog"
+      ],
+      "reconciliation": "propose"
+    },
+    {
+      "name": "Scrum Master / Delivery Lead",
+      "id": "scrum-master",
+      "owner": "software-engineering",
+      "actions": [
+        "review the open work",
+        "/roadmap",
+        "/show-backlog"
+      ],
+      "reconciliation": "propose"
+    },
+    {
+      "name": "Tech Lead / Architect",
+      "id": "tech-lead",
+      "owner": "software-engineering",
+      "actions": [
+        "vet a requirement's rule target(s)",
+        "/create-adr",
+        "/create-req",
+        "/create-requirement",
+        "/create-step"
+      ],
+      "reconciliation": "full"
+    },
+    {
+      "name": "Developer",
+      "id": "developer",
+      "owner": "software-engineering",
+      "actions": [
+        "implement requirements and bugs",
+        "/create-bug",
+        "/create-req",
+        "/create-requirement",
+        "/create-step",
+        "/create-test"
+      ],
+      "reconciliation": "propose"
+    },
+    {
+      "name": "QA / Tester",
+      "id": "qa",
+      "owner": "software-engineering",
+      "actions": [
+        "verify a rule's test coverage",
+        "/create-bug",
+        "/create-test"
+      ],
+      "reconciliation": "propose"
+    },
+    {
+      "name": "Stakeholder",
+      "id": "stakeholder",
+      "owner": "software-engineering",
+      "actions": [
+        "propose feature ideas and roadmap items"
+      ],
+      "reconciliation": "none"
+    },
+    {
+      "name": "Knowledge Curator",
+      "id": "knowledge-curator",
+      "owner": "knowledge-base",
+      "actions": [
+        "decide what goes into a knowledge base, at what classification",
+        "/kb-setup",
+        "/kb-import",
+        "/kb-classify",
+        "/kb-build",
+        "/kb-refresh",
+        "/kb-audit"
+      ],
+      "reconciliation": "propose"
     }
   ]
 }

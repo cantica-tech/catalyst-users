@@ -210,10 +210,23 @@ class KeycloakProvider:
     def roles(self) -> list[dict[str, Any]]:
         return [{"name": n, "description": d} for n, d in self.directory().roles()]
 
-    def provision_roles(self, roles: list[dict[str, Any]], catalyst_client: str, login_clients: tuple[str, ...]):
+    def provision_roles(
+        self,
+        roles: list[dict[str, Any]],
+        catalyst_client: str,
+        login_clients: tuple[str, ...],
+        *,
+        exact: bool = False,
+        plan: bool = False,
+        criterion: str | None = None,
+    ):
+        """Write a roles document (id-PROVIDER-000003); `exact` takes owned roles' grants back (id-PROVIDER-000012),
+        `plan` only reports that, and `criterion` creates its role groups (id-PROVIDER-000010)."""
         from catalyst_users import provision
 
-        return provision.provision(self.directory(), roles, catalyst_client, login_clients)
+        return provision.provision(
+            self.directory(), roles, catalyst_client, login_clients, exact=exact, plan=plan, criterion=criterion
+        )
 
     def import_users(self, users: list[dict[str, Any]], roles: list[dict[str, Any]]):
         from catalyst_users import provision

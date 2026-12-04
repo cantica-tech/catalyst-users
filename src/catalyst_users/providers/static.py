@@ -110,7 +110,9 @@ class StaticProvider:
     def directory(self) -> Any:
         raise unsupported(self.kind, "directory changes")
 
-    def provision_roles(self, roles: list[dict[str, Any]], catalyst_client: str, login_clients: tuple[str, ...]) -> Any:
+    def provision_roles(
+        self, roles: list[dict[str, Any]], catalyst_client: str, login_clients: tuple[str, ...], **_: Any
+    ) -> Any:
         raise unsupported(self.kind, "provisioning roles")
 
     def import_users(self, users: list[dict[str, Any]], roles: list[dict[str, Any]]) -> Any:

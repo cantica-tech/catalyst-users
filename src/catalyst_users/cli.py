@@ -140,6 +140,19 @@ def _parser() -> argparse.ArgumentParser:
     r.add_argument(
         "--login-client", action="append", help="a client whose tokens carry the grants (default: catalyst-cli)"
     )
+    r.add_argument(
+        "--exact",
+        action="store_true",
+        help="also take each owned role's grants back to what the document gives it (id-PROVIDER-000012); "
+        "never deletes a role, a person, a group or a membership",
+    )
+    r.add_argument("--plan", action="store_true", help="with --exact: list what it would remove, write nothing")
+    r.add_argument(
+        "--criterion",
+        metavar="NAME",
+        help="also create the criterion's role groups, criteria/NAME/<role id>s, each holding its role "
+        "(id-PROVIDER-000010)",
+    )
     criteria = sub.add_parser("criteria", help="criteria and their admins").add_subparsers(dest="action", required=True)
     criteria.add_parser("list", help="the criteria you may see, with their admins")
     c = criteria.add_parser("add", help="add a criterion (the catalyst-admin's); again, it covers its new groups")
@@ -156,6 +169,23 @@ def _parser() -> argparse.ArgumentParser:
         c = criteria.add_parser(action, help=text)
         c.add_argument("name")
         c.add_argument("username")
+
+    deploy = sub.add_parser("deploy", help="a server provider's deploy kit").add_subparsers(
+        dest="action", required=True
+    )
+    d = deploy.add_parser(
+        "bundle",
+        help="write the deploy kit, its .env and secrets into DIR, and print the steps to run on the host; "
+        "never reaches the host (id-PROVIDER-000011)",
+    )
+    d.add_argument("dir", help="where to write the bundle (created 0700; secret files already there are kept)")
+    d.add_argument("--hostname", required=True, help="the https URL users reach Keycloak at, behind the reverse proxy")
+    d.add_argument("--admin", required=True, help="catalyst's first admin: their username")
+    d.add_argument("--admin-email", required=True)
+    d.add_argument("--admin-first-name", required=True)
+    d.add_argument("--admin-last-name", required=True)
+    d.add_argument("--criterion", action="append", default=[], help="a criterion to create (repeatable)")
+    d.add_argument("--keycloak-version", default=None, help="the Keycloak image version (default: the kit's)")
 
     u = users.add_parser("import", help="import a catalyst users document (no passwords; never deletes)")
     u.add_argument("file", help="a catalyst users document (users.json)")
@@ -318,6 +348,32 @@ def _whoami(args: argparse.Namespace, who: Whoami) -> None:
     _out(args, data, text)
 
 
+def _deploy(args: argparse.Namespace) -> int:
+    """`deploy bundle` (id-PROVIDER-000011): no provider, no network; the secrets are never printed."""
+    from pathlib import Path
+
+    from catalyst_users import bundle
+
+    answers = bundle.Answers(
+        hostname=args.hostname,
+        admin=args.admin,
+        admin_email=args.admin_email,
+        admin_first_name=args.admin_first_name,
+        admin_last_name=args.admin_last_name,
+        criteria=tuple(args.criterion),
+        keycloak_version=args.keycloak_version or bundle.KEYCLOAK_VERSION,
+    )
+    try:
+        made = bundle.write(Path(args.dir), answers)
+    except bundle.BundleError as exc:
+        print(f"catalyst-users: {exc}", file=sys.stderr)
+        return 2
+    data = {"dir": str(made.root), "secrets_written": made.written, "secrets_kept": made.kept, "steps": made.steps()}
+    lines = [f"written {s}" for s in made.written] + [f"kept    {s}" for s in made.kept]
+    _out(args, data, "\n".join([*lines, "", made.steps()]))
+    return 0
+
+
 def _run(args: argparse.Namespace) -> int:
     if args.command == "setup":
         return _setup(args)
@@ -329,6 +385,8 @@ def _run(args: argparse.Namespace) -> int:
             "\n".join(f"{r.name:<12} {r.source:<12} {r.target}" for r in found.values()),
         )
         return 0
+    if args.command == "deploy":
+        return _deploy(args)
     provider = _provider(args)
 
     if args.command == "login":
@@ -433,9 +491,22 @@ def _groups(args: argparse.Namespace, provider: Provider) -> int:
 def _roles(args: argparse.Namespace, provider: Provider) -> int:
     if args.action == "provision":
         report = provider.provision_roles(
-            _read_list(args.file, "roles"), args.catalyst_client, tuple(args.login_client or ("catalyst-cli",))
+            _read_list(args.file, "roles"),
+            args.catalyst_client,
+            tuple(args.login_client or ("catalyst-cli",)),
+            exact=args.exact,
+            plan=args.plan,
+            criterion=args.criterion,
         )
-        _out(args, report.__dict__, f"{len(report.created)} created, {len(report.kept)} already there")
+        verb = "would be removed" if args.plan else "removed"
+        lines = [f"{r}: not in the document, {verb}" for r in report.removed]
+        summary = (
+            f"{len(report.removed)} grant(s) {verb}"
+            if args.plan
+            else f"{len(report.created)} created, {len(report.kept)} already there"
+            + (f", {len(report.removed)} grant(s) removed" if args.exact else "")
+        )
+        _out(args, report.__dict__, "\n".join([*lines, summary]))
         return 0
     admin = provider.directory()
     if args.action == "list":
@@ -489,6 +560,9 @@ def _criteria(args: argparse.Namespace, provider: Provider) -> int:
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = _parser().parse_args(argv)
+    if getattr(args, "plan", False) and not getattr(args, "exact", False):  # id-PROVIDER-000012
+        print("catalyst-users: --plan shows what --exact would remove: pass both", file=sys.stderr)
+        return 2
     try:
         return _run(args)
     except CatalystUsersError as err:
