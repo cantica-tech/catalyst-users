@@ -115,3 +115,44 @@ jobs:
             range="$SHA~1..$SHA"
           fi
           python3 "$CATALYST_CLI" trace "$range"
+
+  catalyst-gate:
+    # The pull-request gate (the catalyst deployment's fw-STRUCTURE-000031): `catalyst gate` fails a pull request when
+    # one of its commits breaks a block rule in force (`catalyst gate --rules`). Named `catalyst-gate`, the status
+    # check `catalyst gate --protect` makes required on main; a required check never passes on nothing, so without
+    # the deploy key it fails instead of skipping. The criterion is cloned as catalyst-trace does.
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.11"
+      - name: Clone the criterion (private, read-only deploy key)
+        env:
+          CRITERION_DEPLOY_KEY: ${{ secrets.CRITERION_DEPLOY_KEY }}
+        run: |
+          if [ -z "$CRITERION_DEPLOY_KEY" ]; then
+            echo "::error title=Gate not run::no CRITERION_DEPLOY_KEY (a pull request from a fork, or not configured): the criterion cannot be cloned, so the gate cannot judge this pull request"
+            exit 1
+          fi
+          export CATALYST_HOME="$RUNNER_TEMP/catalyst"
+          echo "CATALYST_HOME=$CATALYST_HOME" >> "$GITHUB_ENV"
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$CRITERION_DEPLOY_KEY" > ~/.ssh/criterion
+          chmod 600 ~/.ssh/criterion
+          ssh-keyscan -t ed25519 github.com >> ~/.ssh/known_hosts 2>/dev/null
+          read -r name url branch < <(python3 -c 'import tomllib; d = tomllib.load(open("catalyst.toml", "rb")); print(d["project_name"], d["catalyst_repo_url"], d.get("criterion_branch") or "criterion")')
+          GIT_SSH_COMMAND="ssh -i ~/.ssh/criterion -o IdentitiesOnly=yes" \
+            git clone -q -b "$branch" "$url" "$CATALYST_HOME/projects/$name/criterion"
+          echo "CATALYST_CLI=$CATALYST_HOME/projects/$name/criterion/bin/catalyst.pyz" >> "$GITHUB_ENV"
+      - name: catalyst gate
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          python3 "$CATALYST_CLI" gate --rules
+          python3 "$CATALYST_CLI" gate "$BASE_SHA..$HEAD_SHA"
