@@ -40,8 +40,20 @@
         "description": "catalyst: Stakeholder"
       },
       {
+        "name": "contributor",
+        "description": "catalyst: Contributor"
+      },
+      {
+        "name": "rule-steward",
+        "description": "catalyst: Rule Steward"
+      },
+      {
         "name": "release-manager",
         "description": "catalyst: Release Manager"
+      },
+      {
+        "name": "observer",
+        "description": "catalyst: Observer"
       },
       {
         "name": "catalyst-admin",
