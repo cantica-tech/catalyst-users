@@ -316,6 +316,98 @@ def test_the_keycloak_provider_refuses_a_member_outside_the_realm(transport, mon
     assert not [c for c in transport.calls("PUT") if "mallory" in c[1]]
 
 
+def test_every_provider_offers_the_four_member_calls_with_a_keyword_only_system_flag():
+    """FR-000017 (id-DIR-000006): `members`, `is_member`, `add_member` and `remove_member`, each taking `system` by
+    keyword only and defaulting to the caller's own rights, on the facade's protocol and on every built-in."""
+    import inspect
+
+    from catalyst_users.provider import Provider
+    from catalyst_users.providers.keycloak import KeycloakProvider
+
+    wanted = {"members": ["name"], "is_member": ["name", "username"]}
+    wanted |= {"add_member": ["name", "username"], "remove_member": ["name", "username"]}
+    for cls in (Provider, KeycloakProvider, StaticProvider):
+        for method, positional in wanted.items():
+            params = inspect.signature(getattr(cls, method)).parameters
+            assert [p for p in params if p != "self"] == [*positional, "system"], (cls, method)
+            assert params["system"].kind is inspect.Parameter.KEYWORD_ONLY and params["system"].default is False
+
+
+def test_the_keycloak_provider_uses_the_callers_rights_unless_system_is_asked(monkeypatch):
+    """FR-000017 (id-DIR-000006): each member call goes to the directory opened with the caller's own token, or the
+    system account's when `system=True`, and to the members group of the criterion named."""
+    from catalyst_users.providers.keycloak import KeycloakProvider
+
+    calls: list[tuple] = []
+
+    class Directory:
+        """A directory that records who opened it and what was asked."""
+
+        def __init__(self, system: bool) -> None:
+            self.system = system
+
+        def criterion_members(self, name):
+            calls.append(("members", name, self.system))
+            return ["ann"]
+
+        def is_criterion_member(self, name, username):
+            calls.append(("is_member", name, username, self.system))
+            return True
+
+        def user(self, username):
+            return {"username": username}
+
+        def join_criterion(self, name, username):
+            calls.append(("join", name, username, self.system))
+
+        def leave_criterion(self, name, username):
+            calls.append(("leave", name, username, self.system))
+
+    provider = KeycloakProvider.__new__(KeycloakProvider)
+    provider.issuer = ISSUER
+    monkeypatch.setattr(provider, "directory", lambda system=False: Directory(system), raising=False)
+    assert provider.members("alpha") == ["ann"]
+    assert provider.is_member("alpha", "ann")
+    provider.add_member("alpha", "ann")
+    provider.remove_member("alpha", "ann")
+    assert provider.members("alpha", system=True) == ["ann"]
+    assert provider.is_member("alpha", "ann", system=True)
+    provider.add_member("alpha", "ann", system=True)
+    provider.remove_member("alpha", "ann", system=True)
+    assert calls == [
+        ("members", "alpha", False),
+        ("is_member", "alpha", "ann", False),
+        ("join", "alpha", "ann", False),
+        ("leave", "alpha", "ann", False),
+        ("members", "alpha", True),
+        ("is_member", "alpha", "ann", True),
+        ("join", "alpha", "ann", True),
+        ("leave", "alpha", "ann", True),
+    ]
+
+
+def test_the_keycloak_provider_asks_the_realm_never_a_tokens_claims(transport, monkeypatch):
+    """FR-000018 (id-DIR-000006): membership is the person's groups as the realm holds them now; the caller's token,
+    its userinfo and its claims are never read, so a stale or forged claim decides nothing."""
+    from catalyst_users.providers.keycloak import KeycloakProvider
+
+    Realm(transport)
+    _admin(transport).add_criterion("alpha")
+    _people(transport, {"ann": ["/criteria/alpha/members"], "bob": []})
+    provider = KeycloakProvider.__new__(KeycloakProvider)
+    provider.issuer = ISSUER
+
+    def no_token(*_args, **_kwargs):
+        raise AssertionError("membership must not be read from a token")
+
+    for name in ("whoami", "token", "_session"):
+        monkeypatch.setattr(provider, name, no_token, raising=False)
+    monkeypatch.setattr(provider, "directory", lambda system=False: _admin(transport), raising=False)
+    assert provider.is_member("alpha", "ann")
+    assert not provider.is_member("alpha", "bob")  # whatever bob's token might claim
+    assert not [url for _, url in transport.calls() if "/protocol/openid-connect/" in url]
+
+
 def test_the_static_provider_reports_members_and_changes_none(monkeypatch):
     monkeypatch.setenv(STATIC_FLAG, "1")
     people = [

@@ -318,6 +318,46 @@ def test_login_password_reads_the_password_from_standard_input(transport, tmp_pa
     assert "needs --username" in capsys.readouterr().err
 
 
+def test_the_session_uses_the_client_the_stored_login_names(transport, tmp_path):
+    """FR-000028 (id-AUTH-000007): with no login, or a device login, the session is the login client's; with only a
+    password login, the password client's; with both, the device login's client wins."""
+    from catalyst_users.credentials import CredentialStore
+    from catalyst_users.oidc import Tokens
+
+    provider = KeycloakProvider(issuer=ISSUER, transport=transport, credentials=tmp_path / "credentials.json")
+    store = CredentialStore(tmp_path / "credentials.json")
+    assert provider._session().oidc.settings.client_id == provider.client
+    store.save(ISSUER, provider.password_client, Tokens("at-pw", "rt-pw", 9e9))
+    assert provider._session().oidc.settings.client_id == provider.password_client
+    store.save(ISSUER, provider.client, Tokens("at-device", "rt-device", 9e9))
+    assert provider._session().oidc.settings.client_id == provider.client
+
+
+def test_login_password_asks_on_a_terminal_without_echoing_the_password(transport, tmp_path, monkeypatch, capsys):
+    """FR-000029 (id-AUTH-000007): on a terminal, the username is asked when not given and the password through
+    getpass, never echoed; the plain output names who logged in, `--json` prints them as data."""
+    import builtins
+
+    provider = _person(transport, tmp_path)
+    monkeypatch.setattr(cli, "_provider", lambda args: provider)
+    monkeypatch.setattr(sys.stdin, "isatty", lambda: True)
+    asked: list[tuple[str, str]] = []
+    monkeypatch.setattr(builtins, "input", lambda prompt="": asked.append(("input", prompt)) or "alice")
+    monkeypatch.setattr(cli.getpass, "getpass", lambda prompt="": asked.append(("getpass", prompt)) or "pw-1")
+    assert cli.main(["login", "--password"]) == 0
+    out = capsys.readouterr()
+    assert asked == [("input", "Username: "), ("getpass", "Password: ")]
+    assert "Logged in as alice" in out.out and "pw-1" not in out.out + out.err
+    assert _last_post(transport, f"{OIDC}/token")["username"] == "alice"
+    asked.clear()
+    assert cli.main(["--json", "login", "--password", "--username", "alice"]) == 0
+    assert asked == [("getpass", "Password: ")]  # a given username is not asked again
+    assert json.loads(capsys.readouterr().out)["username"] == "alice"
+    monkeypatch.setattr(builtins, "input", lambda prompt="": "")
+    assert cli.main(["login", "--password"]) == 1
+    assert "needs a username and a password" in capsys.readouterr().err
+
+
 def test_the_static_provider_refuses_a_password_login():
     from catalyst_users.providers.static import StaticProvider
 

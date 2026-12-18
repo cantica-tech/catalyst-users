@@ -262,6 +262,22 @@ def test_users_update(wired, capsys):
     assert "give --email, --first-name or --last-name" in capsys.readouterr().err
 
 
+def test_the_static_provider_refuses_to_update_a_user(tmp_path, monkeypatch, capsys):
+    """FR-000026 (id-DIR-000002): a person's details are a directory change, which the static provider refuses, as it
+    refuses every other one, and its declared people stay as they were."""
+    from catalyst_users.provider import STATIC_FLAG, ProviderError, StaticProvider
+
+    monkeypatch.setenv(STATIC_FLAG, "1")
+    people = [{"username": "alice", "email": "a@x"}]
+    pointer = tmp_path / "pointer.json"
+    pointer.write_text(json.dumps({"provider": "static", "people": people}))
+    with pytest.raises(ProviderError, match="does not support directory changes"):
+        StaticProvider.from_pointer({"provider": "static", "people": people}).directory()
+    assert cli.main(["--pointer", str(pointer), "users", "update", "alice", "--email", "new@x"]) == 1
+    assert "does not support directory changes" in capsys.readouterr().err
+    assert json.loads(pointer.read_text())["people"] == people
+
+
 def test_users_roles_and_roles_holders(wired, capsys):
     _team(wired)
     wired.on("GET", f"{ADMIN}/roles/developer", reply(body={"id": "r1", "name": "developer"}))

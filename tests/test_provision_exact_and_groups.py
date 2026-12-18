@@ -143,3 +143,99 @@ def test_the_command_line_refuses_plan_without_exact(tmp_path, capsys):
     doc.write_text('{"roles": []}', encoding="utf-8")
     assert cli.main(["roles", "provision", str(doc), "--plan"]) == 2
     assert "pass both" in capsys.readouterr().err
+
+
+# The roles of `catalyst role document`, as a criterion with each module installed composes them (fw-IDENTITY-000020).
+KERNEL_ROLES = [
+    {"name": "Contributor", "id": "contributor", "owner": "kernel", "actions": ["/create"]},
+    {"name": "Rule Steward", "id": "rule-steward", "owner": "kernel", "actions": ["/rule"]},
+    {"name": "Release Manager", "id": "release-manager", "owner": "kernel", "actions": ["/release"]},
+    {"name": "Observer", "id": "observer", "owner": "kernel", "actions": []},
+    {"name": "Admin", "id": "catalyst-admin", "owner": "kernel", "actions": ["*"]},
+    {"name": "Criterion Admin", "id": "criterion-admin", "owner": "kernel", "scope": "criterion", "actions": ["*"]},
+]
+SE_ROLES = [
+    {"name": name, "id": rid, "owner": "software-engineering", "actions": []}
+    for name, rid in (
+        ("Product Owner", "product-owner"),
+        ("Scrum Master", "scrum-master"),
+        ("Tech Lead / Architect", "tech-lead"),
+        ("Developer", "developer"),
+        ("QA", "qa"),
+        ("Stakeholder", "stakeholder"),
+    )
+]
+KB_ROLES = [{"name": "Knowledge Curator", "id": "knowledge-curator", "owner": "knowledge-base", "actions": []}]
+KERNEL_GROUPS = {"contributors", "rule-stewards", "release-managers", "observers"}
+SE_GROUPS = {"product-owners", "scrum-masters", "tech-leads", "developers", "qas", "stakeholders"}
+
+
+def _role_groups(admin: FakeAdmin, name: str) -> dict[str, list[str]]:
+    base = f"/criteria/{name}/"
+    return {p.removeprefix(base): r for p, r in admin.groups.items() if p.startswith(base) and p != f"{base}admins"}
+
+
+def test_a_software_engineering_criterion_gets_the_kernels_and_the_modules_groups():
+    """FR-000034 (id-PROVIDER-000010): the kernel's four groups and the module's six, each holding its role;
+    `catalyst-admin` and `criterion-admin` get none and the admins group stays as it is."""
+    admin = FakeAdmin({}, {"/criteria/acme/admins": ["criterion-admin"]})
+    provision.criterion_groups(admin, KERNEL_ROLES + SE_ROLES, "acme", provision.Report())  # type: ignore[arg-type]
+    groups = _role_groups(admin, "acme")
+    assert set(groups) == KERNEL_GROUPS | SE_GROUPS
+    assert groups["rule-stewards"] == ["rule-steward"] and groups["qas"] == ["qa"]
+    holder = {provision.group_name(provision.role_id(r)): provision.role_id(r) for r in KERNEL_ROLES + SE_ROLES}
+    assert all(roles == [holder[group]] for group, roles in groups.items())  # each holds its own role only
+    assert admin.groups["/criteria/acme/admins"] == ["criterion-admin"]
+
+
+def test_a_knowledge_base_criterion_gets_the_curators_group_and_no_software_engineering_one():
+    """FR-000034 (id-PROVIDER-000010): with only knowledge-base installed, the kernel's four groups and
+    `knowledge-curators`, and no software-engineering group."""
+    admin = FakeAdmin({}, {"/criteria/docs/admins": ["criterion-admin"]})
+    provision.criterion_groups(admin, KERNEL_ROLES + KB_ROLES, "docs", provision.Report())  # type: ignore[arg-type]
+    groups = _role_groups(admin, "docs")
+    assert set(groups) == KERNEL_GROUPS | {"knowledge-curators"}
+    assert groups["knowledge-curators"] == ["knowledge-curator"]
+    assert not set(groups) & SE_GROUPS
+
+
+def test_without_exact_provisioning_takes_nothing_back(monkeypatch):
+    """FR-000036 (id-PROVIDER-000012): a stale grant stays unless `--exact` is asked; with it, the grant goes."""
+
+    class Admin(FakeAdmin):
+        def _call(self, method: str, path: str, *, params: Any = None, body: Any = None) -> Reply:
+            if method == "POST" and path.endswith("/composites"):
+                return Reply()  # adding grants: what provisioning always does
+            return super()._call(method, path, params=params, body=body)
+
+    for helper in ("ensure_client", "ensure_mapper", "_realm_role", "_client_role"):
+        monkeypatch.setattr(provision, helper, lambda *args, **kwargs: CLIENT)
+    admin = Admin(STALE)
+    report = provision.provision(admin, DOCUMENT)  # type: ignore[arg-type]
+    assert report.removed == [] and admin.writes == []
+    assert admin.composites["tech-lead"] == set(STALE["tech-lead"])
+    exact = provision.provision(admin, DOCUMENT, exact=True)  # type: ignore[arg-type]
+    assert "tech-lead: cmd:rule" in exact.removed and "cmd:rule" not in admin.composites["tech-lead"]
+
+
+def test_the_command_line_prints_each_removal(tmp_path, monkeypatch, capsys):
+    """FR-000036 (id-PROVIDER-000012): each grant taken back is printed as `<role>: <grant>: not in the document`;
+    with `--plan`, as what would be removed."""
+    asked: list[dict[str, Any]] = []
+
+    class Provider:
+        def provision_roles(self, roles, catalyst_client, login_clients, **options):
+            asked.append(options)
+            return provision.Report(removed=["tech-lead: cmd:rule", "status: cmd:status"])
+
+    monkeypatch.setattr(cli, "_provider", lambda args: Provider())
+    doc = tmp_path / "roles.json"
+    doc.write_text('{"roles": []}', encoding="utf-8")
+    assert cli.main(["roles", "provision", str(doc), "--exact", "--plan"]) == 0
+    out = capsys.readouterr().out
+    assert "tech-lead: cmd:rule: not in the document, would be removed" in out
+    assert "status: cmd:status: not in the document, would be removed" in out
+    assert cli.main(["roles", "provision", str(doc), "--exact"]) == 0
+    out = capsys.readouterr().out
+    assert "tech-lead: cmd:rule: not in the document, removed" in out and "2 grant(s) removed" in out
+    assert [(o["exact"], o["plan"]) for o in asked] == [(True, True), (True, False)]
