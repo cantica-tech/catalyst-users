@@ -21,6 +21,8 @@ uv run catalyst-users setup          # asks for the provider, its settings, the 
 uv run catalyst-users whoami --system
 ```
 
+Step by step, with signing catalyst and Catalyst Studio in: [docs/start-and-setup.md](docs/start-and-setup.md).
+
 `setup` ([below](#setup)) writes `~/.catalyst/users/IAM/settings.json`; until it exists, a command asks for it in a
 terminal and refuses otherwise.
 
