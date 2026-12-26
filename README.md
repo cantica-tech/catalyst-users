@@ -327,7 +327,7 @@ their password in `CATALYST_USERS_IT_ADMIN_PASSWORD_COMMAND` (e.g. a keychain lo
 CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs on every push to `development` and every pull
 request:
 
-- Ruff and the unit tests, on Python 3.13 and 3.15.
+- Ruff and the unit tests, on Python 3.13; on 3.15 too, without blocking.
 - The integration tests, against the same pinned Keycloak.
 - `catalyst trace`: every commit must cite a work item or rule ID, or be a `chore:`. To read the private criterion,
   CI uses a read-only deploy key, stored as the `CRITERION_DEPLOY_KEY` secret.
