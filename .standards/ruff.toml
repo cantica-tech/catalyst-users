@@ -1,7 +1,7 @@
 # cantica-tech Python standard (Ruff lint + format). Synced into a repository as
 # `.standards/ruff.toml`; the repository's own `ruff.toml` says `extend = ".standards/ruff.toml"`
 # and adds only its ratchet. Edit here, never in a consumer.
-target-version = "py311"
+target-version = "py313"
 line-length = 120
 
 [format]
