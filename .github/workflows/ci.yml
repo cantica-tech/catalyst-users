@@ -94,7 +94,12 @@ jobs:
           printf '%s\n' "$CRITERION_DEPLOY_KEY" > ~/.ssh/criterion
           chmod 600 ~/.ssh/criterion
           ssh-keyscan -t ed25519 github.com >> ~/.ssh/known_hosts 2>/dev/null
-          read -r name url branch < <(python3 -c 'import tomllib; d = tomllib.load(open("catalyst.toml", "rb")); print(d["project_name"], d["catalyst_repo_url"], d.get("criterion_branch") or "criterion")')
+          read -r name url branch < <(python3 -c '
+          import tomllib
+          d = tomllib.load(open("catalyst.toml", "rb"))
+          p, c = d.get("project") or {}, d.get("criterion") or {}
+          name, url = p.get("name") or d["project_name"], c.get("url") or d["catalyst_repo_url"]
+          print(name, url, c.get("branch") or d.get("criterion_branch") or "criterion")')
           GIT_SSH_COMMAND="ssh -i ~/.ssh/criterion -o IdentitiesOnly=yes" \
             git clone -q -b "$branch" "$url" "$CATALYST_HOME/projects/$name/criterion"
           echo "CATALYST_CLI=$CATALYST_HOME/projects/$name/criterion/bin/catalyst.pyz" >> "$GITHUB_ENV"
@@ -145,7 +150,12 @@ jobs:
           printf '%s\n' "$CRITERION_DEPLOY_KEY" > ~/.ssh/criterion
           chmod 600 ~/.ssh/criterion
           ssh-keyscan -t ed25519 github.com >> ~/.ssh/known_hosts 2>/dev/null
-          read -r name url branch < <(python3 -c 'import tomllib; d = tomllib.load(open("catalyst.toml", "rb")); print(d["project_name"], d["catalyst_repo_url"], d.get("criterion_branch") or "criterion")')
+          read -r name url branch < <(python3 -c '
+          import tomllib
+          d = tomllib.load(open("catalyst.toml", "rb"))
+          p, c = d.get("project") or {}, d.get("criterion") or {}
+          name, url = p.get("name") or d["project_name"], c.get("url") or d["catalyst_repo_url"]
+          print(name, url, c.get("branch") or d.get("criterion_branch") or "criterion")')
           GIT_SSH_COMMAND="ssh -i ~/.ssh/criterion -o IdentitiesOnly=yes" \
             git clone -q -b "$branch" "$url" "$CATALYST_HOME/projects/$name/criterion"
           echo "CATALYST_CLI=$CATALYST_HOME/projects/$name/criterion/bin/catalyst.pyz" >> "$GITHUB_ENV"
