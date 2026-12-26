@@ -1,6 +1,6 @@
 # The provisioning container: catalyst-users and its keycloak/ scripts, run as `deploy/provision.sh`.
 # Built from the repository root (`context: ..` in compose.yaml).
-FROM python:3.11-slim
+FROM python:3.15-slim
 
 RUN pip install --no-cache-dir uv \
  && useradd --create-home --uid 1000 provision

@@ -14,7 +14,7 @@ library so that catalyst's single-file CLI can carry it.
 ## Quick start (local Keycloak)
 
 ```sh
-uv sync --all-extras                 # Python 3.11+, the fastapi extra and the dev tools
+uv sync --all-extras                 # Python 3.13+, the fastapi extra and the dev tools
 docker compose up -d                 # Keycloak 26.4.0 on 127.0.0.1:8080, realm "catalyst"
 
 uv run catalyst-users setup          # asks for the provider, its settings, the admin and their password
@@ -327,7 +327,7 @@ their password in `CATALYST_USERS_IT_ADMIN_PASSWORD_COMMAND` (e.g. a keychain lo
 CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs on every push to `development` and every pull
 request:
 
-- Ruff and the unit tests, on Python 3.11 and 3.13.
+- Ruff and the unit tests, on Python 3.13 and 3.15.
 - The integration tests, against the same pinned Keycloak.
 - `catalyst trace`: every commit must cite a work item or rule ID, or be a `chore:`. To read the private criterion,
   CI uses a read-only deploy key, stored as the `CRITERION_DEPLOY_KEY` secret.

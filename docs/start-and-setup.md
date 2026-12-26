@@ -8,7 +8,7 @@ brand-new deployment driven from the UI, see [onboarding.md](onboarding.md).
 ## What you need
 
 - Docker, running.
-- [uv](https://docs.astral.sh/uv/) and Python 3.11 or later.
+- [uv](https://docs.astral.sh/uv/) and Python 3.13 or later.
 - A checkout of this repository. The commands below run from its root.
 - Port 8080 free on `127.0.0.1`.
 

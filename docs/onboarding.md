@@ -80,7 +80,7 @@ with a `password`, `secret` or `token` value.
 
 ### 1. Prerequisites (once per machine)
 
-- Python 3.11+, [uv](https://docs.astral.sh/uv/), Docker, git.
+- Python 3.13+, [uv](https://docs.astral.sh/uv/), Docker, git.
 - catalyst-users: a checkout, `uv sync --all-extras`.
 - catalyst: a release (`catalyst.pyz` and its `framework/kernel`) from the distribution repository.
 - VS Code with the catalyst extension, its **IAM → Command** setting naming catalyst-users, e.g.
