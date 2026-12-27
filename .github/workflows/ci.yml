@@ -98,9 +98,8 @@ jobs:
           read -r name url branch < <(python3 -c '
           import tomllib
           d = tomllib.load(open("catalyst.toml", "rb"))
-          p, c = d.get("project") or {}, d.get("criterion") or {}
-          name, url = p.get("name") or d["project_name"], c.get("url") or d["catalyst_repo_url"]
-          print(name, url, c.get("branch") or d.get("criterion_branch") or "criterion")')
+          c = d["criterion"]
+          print(d["project"]["name"], c["url"], c.get("branch") or "criterion")')
           GIT_SSH_COMMAND="ssh -i ~/.ssh/criterion -o IdentitiesOnly=yes" \
             git clone -q -b "$branch" "$url" "$CATALYST_HOME/projects/$name/criterion"
           echo "CATALYST_CLI=$CATALYST_HOME/projects/$name/criterion/bin/catalyst.pyz" >> "$GITHUB_ENV"
@@ -154,9 +153,8 @@ jobs:
           read -r name url branch < <(python3 -c '
           import tomllib
           d = tomllib.load(open("catalyst.toml", "rb"))
-          p, c = d.get("project") or {}, d.get("criterion") or {}
-          name, url = p.get("name") or d["project_name"], c.get("url") or d["catalyst_repo_url"]
-          print(name, url, c.get("branch") or d.get("criterion_branch") or "criterion")')
+          c = d["criterion"]
+          print(d["project"]["name"], c["url"], c.get("branch") or "criterion")')
           GIT_SSH_COMMAND="ssh -i ~/.ssh/criterion -o IdentitiesOnly=yes" \
             git clone -q -b "$branch" "$url" "$CATALYST_HOME/projects/$name/criterion"
           echo "CATALYST_CLI=$CATALYST_HOME/projects/$name/criterion/bin/catalyst.pyz" >> "$GITHUB_ENV"
