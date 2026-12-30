@@ -16,6 +16,7 @@ from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
 
 from catalyst_users.admin import KeycloakAdmin
+from catalyst_users.config import Settings
 from catalyst_users.credentials import CredentialStore
 from catalyst_users.errors import AdminError, OIDCError
 from catalyst_users.fastapi_auth import KeycloakAuth
@@ -24,7 +25,16 @@ from catalyst_users.oidc import OIDCClient
 from catalyst_users.provider import ProviderError
 from catalyst_users.providers.keycloak import KeycloakProvider
 from catalyst_users.session import Session
-from tests.integration.conftest import SERVER, approve_device, bootstrap_token, master_admin, password_token
+from tests.integration.conftest import (
+    SERVER,
+    approve_device,
+    bootstrap_token,
+    delete_realm,
+    master_admin,
+    password_token,
+    remove_from_realm,
+    throwaway_realm,
+)
 
 pytestmark = pytest.mark.usefixtures("dev_people")
 
@@ -74,20 +84,23 @@ def test_directory_changes_with_an_admins_own_token(settings):
     suffix = secrets.token_hex(3)
     username, path = f"it-user-{suffix}", f"/it-{suffix}/team"
 
-    group = admin.create_group(path)
-    assert group.path == path and admin.group(f"/it-{suffix}").path == f"/it-{suffix}"
-    admin.create_user(username, email=f"{username}@example.invalid", first_name="It", last_name="User")
-    admin.add_member(path, username)
-    assert admin.members(path) == [username]
-    admin.grant_role_to_group(f"/it-{suffix}", "qa")
-    assert "qa" in admin.group(f"/it-{suffix}").roles
-    assert [g.path for g in admin.groups() if g.path.startswith(f"/it-{suffix}")] == [f"/it-{suffix}", path]
-    assert admin.user_groups(username) == [path]
+    try:
+        group = admin.create_group(path)
+        assert group.path == path and admin.group(f"/it-{suffix}").path == f"/it-{suffix}"
+        admin.create_user(username, email=f"{username}@example.invalid", first_name="It", last_name="User")
+        admin.add_member(path, username)
+        assert admin.members(path) == [username]
+        admin.grant_role_to_group(f"/it-{suffix}", "qa")
+        assert "qa" in admin.group(f"/it-{suffix}").roles
+        assert [g.path for g in admin.groups() if g.path.startswith(f"/it-{suffix}")] == [f"/it-{suffix}", path]
+        assert admin.user_groups(username) == [path]
 
-    assert admin.set_enabled(username, False).enabled is False
-    assert admin.set_enabled(username, True).enabled is True
-    admin.remove_member(path, username)
-    assert admin.members(path) == []
+        assert admin.set_enabled(username, False).enabled is False
+        assert admin.set_enabled(username, True).enabled is True
+        admin.remove_member(path, username)
+        assert admin.members(path) == []
+    finally:
+        remove_from_realm(users=[username], groups=[f"it-{suffix}"])
 
 
 def test_a_non_admin_cannot_change_the_directory(settings):
@@ -118,11 +131,11 @@ def test_fastapi_with_real_tokens(settings):
     assert client.get("/catalyst", headers={"Authorization": "Bearer forged"}).status_code == 401
 
 
-def test_provisioned_grants_reach_the_token(settings):
+def test_provisioned_grants_reach_the_token():
     """id-PROVIDER-000003 and catalyst fw-IDENTITY-000020: the repository's roles document, as catalyst's `catalyst
     role document` composes it (the kernel's overarching roles, then each module's own, each under its `owner`), is
-    provisioned with `exact`, so each owned role holds exactly its owner's grants; those grants reach the token. It is
-    the document the dev realm already holds, so provisioning it again changes nothing there."""
+    provisioned with `exact`, so each owned role holds exactly its owner's grants; those grants reach the token. In
+    its own realm, deleted after: `exact` takes grants back, which the dev realm must never lose to a test."""
     from catalyst_users import provision
     from catalyst_users.provider import whoami_from_claims
 
@@ -130,27 +143,33 @@ def test_provisioned_grants_reach_the_token(settings):
     roles = document["roles"]
     by_id = {r["id"]: r for r in roles}
     assert {r["owner"] for r in roles} >= {"kernel"} and all(r.get("owner") for r in roles)
-    admin = KeycloakAdmin(settings, bootstrap_token)
-    provision.provision(admin, roles, login_clients=("catalyst-cli", "catalyst-tests"), exact=True)
-    again = provision.provision(admin, roles, login_clients=("catalyst-cli", "catalyst-tests"), exact=True)
-    assert again.created == [] and again.removed == []  # idempotent, and nothing left to take back
+    with throwaway_realm("it-grants") as realm:
+        settings = Settings(server_url=SERVER, realm=realm)
+        admin = KeycloakAdmin(settings, bootstrap_token)
+        provision.provision(admin, roles, login_clients=("catalyst-cli", "catalyst-tests"), exact=True)
+        again = provision.provision(admin, roles, login_clients=("catalyst-cli", "catalyst-tests"), exact=True)
+        assert again.created == [] and again.removed == []  # idempotent, and nothing left to take back
 
-    for rid in ("tech-lead", "developer", "release-manager", "contributor"):
-        held = {c["name"] for c in admin._call("GET", f"/roles/{rid}/composites").json() if c.get("clientRole")}
-        assert held == set(provision.grants_of(by_id[rid])), rid  # exactly what its owner declares
-    module_roles = [r for r in roles if r["owner"] != "kernel"]
-    kernel_commands = {"rule", "freeze", "reconcile", "share", "sync-framework", "migrate-definition"}
-    for role in module_roles:  # a module's role grants only the module's commands (fw-IDENTITY-000020)
-        assert not {g[4:] for g in provision.grants_of(role)} & kernel_commands, role["id"]
+        for rid in ("tech-lead", "developer", "release-manager", "contributor"):
+            held = {c["name"] for c in admin._call("GET", f"/roles/{rid}/composites").json() if c.get("clientRole")}
+            assert held == set(provision.grants_of(by_id[rid])), rid  # exactly what its owner declares
+        module_roles = [r for r in roles if r["owner"] != "kernel"]
+        kernel_commands = {"rule", "freeze", "reconcile", "share", "sync-framework", "migrate-definition"}
+        for role in module_roles:  # a module's role grants only the module's commands (fw-IDENTITY-000020)
+            assert not {g[4:] for g in provision.grants_of(role)} & kernel_commands, role["id"]
 
-    bob = whoami_from_claims(OIDCClient(settings).userinfo(password_token("bob")), settings.issuer, "catalyst")
-    # maintainers: tech-lead (software-engineering) and release-manager (kernel)
-    assert {"create-adr", "share", "sync-framework"} <= set(bob.commands) and bob.reconciliation == "full"
-    alice = whoami_from_claims(OIDCClient(settings).userinfo(password_token("alice")), settings.issuer, "catalyst")
-    # developers: developer (software-engineering) grants its own commands, never a Rule Steward's or a Release
-    # Manager's
-    assert {"create-bug", "create-test"} <= set(alice.commands)
-    assert not {"freeze", "rule", "share", "sync-framework"} & set(alice.commands)
+        bob = whoami_from_claims(
+            OIDCClient(settings).userinfo(password_token("bob", realm=realm)), settings.issuer, "catalyst"
+        )
+        # maintainers: tech-lead (software-engineering) and release-manager (kernel)
+        assert {"create-adr", "share", "sync-framework"} <= set(bob.commands) and bob.reconciliation == "full"
+        alice = whoami_from_claims(
+            OIDCClient(settings).userinfo(password_token("alice", realm=realm)), settings.issuer, "catalyst"
+        )
+        # developers: developer (software-engineering) grants its own commands, never a Rule Steward's or a Release
+        # Manager's
+        assert {"create-bug", "create-test"} <= set(alice.commands)
+        assert not {"freeze", "rule", "share", "sync-framework"} & set(alice.commands)
 
 
 def test_setup_creates_a_realm_and_its_admin_then_only_signs_in(monkeypatch):
@@ -183,10 +202,7 @@ def test_setup_creates_a_realm_and_its_admin_then_only_signs_in(monkeypatch):
         assert "/catalyst-admins" in who.groups and "catalyst-admin" in who.roles
         assert system.system_token()["access_token"]
     finally:
-        url = f"{SERVER}/admin/realms/{realm}"
-        headers = {"Authorization": f"Bearer {bootstrap_token()}"}
-        deleting = urllib.request.Request(url, method="DELETE", headers=headers)  # noqa: S310 - loopback test server
-        urllib.request.urlopen(deleting, timeout=10).close()  # noqa: S310
+        delete_realm(realm)
 
 
 def test_exact_and_criterion_groups_replay_the_0_130_cleanup_in_a_throwaway_realm():
@@ -194,7 +210,6 @@ def test_exact_and_criterion_groups_replay_the_0_130_cleanup_in_a_throwaway_real
     catalyst 0.130.0, loses it to `--exact` and keeps its own; `--plan` changes nothing; a criterion gets one group per
     role of its document, `catalyst-admin` and `criterion-admin` none. In its own realm, deleted after."""
     from catalyst_users import provision
-    from catalyst_users.config import Settings
 
     realm = f"it-exact-{secrets.token_hex(4)}"
     headers = {"Authorization": f"Bearer {bootstrap_token()}", "Content-Type": "application/json"}
@@ -248,7 +263,4 @@ def test_exact_and_criterion_groups_replay_the_0_130_cleanup_in_a_throwaway_real
         again = provision.provision(admin, document, criterion="acme")
         assert not [c for c in again.created if c.startswith(("group", "contributor on", "tech-lead on"))]
     finally:
-        deleting = urllib.request.Request(  # noqa: S310 - loopback test server
-            f"{SERVER}/admin/realms/{realm}", method="DELETE", headers={"Authorization": headers["Authorization"]}
-        )
-        urllib.request.urlopen(deleting, timeout=10).close()  # noqa: S310
+        delete_realm(realm)

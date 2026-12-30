@@ -317,12 +317,14 @@ issuer, and an introspected token's `iss`.
 uv run ruff check && uv run ruff format --check
 uv run pytest                                   # unit tests, no network
 CATALYST_USERS_IT=1 uv run pytest               # also against the compose Keycloak
-rm -rf .keycloack && docker compose up -d --force-recreate   # reset the dev realm (integration runs leave it-* users)
+rm -rf .keycloack && docker compose up -d --force-recreate   # reset the dev realm
 ```
 
 The integration tests administer the realm as a `master` admin: compose.yaml's bootstrap admin, or, on a persistent
 dev Keycloak whose bootstrap admin was replaced, the one named by `CATALYST_USERS_IT_ADMIN` with a command printing
 their password in `CATALYST_USERS_IT_ADMIN_PASSWORD_COMMAND` (e.g. a keychain lookup; the password is never shown).
+They delete the people, groups and client they created when they end, also when a test fails; a person or client the
+realm already had is kept. A run that is killed cannot clean up.
 
 CI ([.github/workflows/ci.yml](.github/workflows/ci.yml)) runs on every push to `development` and every pull
 request:
