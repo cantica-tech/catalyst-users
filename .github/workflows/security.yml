@@ -1,0 +1,84 @@
+# catalyst's security module checks what each push and pull request brings, and everything again every day. The tools,
+# what blocks, the lists and the decisions come from the criterion (private), so a change here cannot soften them.
+#
+# This repository is public: the log shows counts only, never a finding. To see them, run on your machine the command
+# the log gives. Copied from the module's docs/github-actions.yml and adapted: pushes are checked too, because most work
+# reaches development without a pull request, and the gate only reports for now.
+name: Security
+
+on:
+  pull_request:
+  push:
+    branches: [development]
+  schedule: # runs from the default branch, main
+    - cron: "17 5 * * *" # every day: new flaws are found in code that did not change
+
+permissions:
+  contents: read
+
+env:
+  # "true": what the gate finds is a warning, and the job passes. "false": it fails the job.
+  REPORT_ONLY: "true"
+
+jobs:
+  catalyst-security:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # the commits a change adds, and where it starts from
+          ref: ${{ github.event_name == 'schedule' && 'development' || '' }} # the daily check reads the latest work
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.13"
+      - name: Clone the criterion (private, read-only deploy key)
+        env:
+          CRITERION_DEPLOY_KEY: ${{ secrets.CRITERION_DEPLOY_KEY }}
+        run: |
+          if [ -z "$CRITERION_DEPLOY_KEY" ]; then
+            echo "::error title=Security not checked::the secret CRITERION_DEPLOY_KEY is not available here"
+            exit 1
+          fi
+          export CATALYST_HOME="$RUNNER_TEMP/catalyst"
+          install -d -m 700 ~/.ssh
+          key="$RUNNER_TEMP/criterion-key"
+          (umask 077 && printf '%s\n' "$CRITERION_DEPLOY_KEY" > "$key")
+          ssh-keyscan -t ed25519 github.com >> ~/.ssh/known_hosts 2>/dev/null
+          read -r name url branch < <(python3 -c '
+          import tomllib
+          d = tomllib.load(open("catalyst.toml", "rb"))
+          c = d["criterion"]
+          print(d["project"]["name"], c["url"], c.get("branch") or "criterion")')
+          GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes" \
+            git clone -q -b "$branch" "$url" "$CATALYST_HOME/projects/$name/criterion"
+          rm -f "$key"
+          cd "$CATALYST_HOME/projects/$name/criterion"
+          sha256sum --check --strict bin/catalyst.pyz.sha256
+          echo "CATALYST_HOME=$CATALYST_HOME" >> "$GITHUB_ENV"
+          echo "CATALYST=$PWD/bin/catalyst.pyz" >> "$GITHUB_ENV"
+      # The module's program and the choice of tools come from the shared criterion, whose changes people review.
+      - name: Install the tools the project chose, and today's lists
+        run: |
+          python3 "$CATALYST" module trust security --yes
+          python3 "$CATALYST" security setup --yes
+      - name: What this change brings
+        if: github.event_name != 'schedule'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.sha }} # for a pull request, as it would be once merged
+        run: |
+          code=0
+          python3 "$CATALYST" security gate "$BASE_SHA..$HEAD_SHA" --refresh || code=$?
+          case "$code" in
+            0) exit 0 ;;
+            2) said="this change brings something that would block: the log says how to see it on your machine" ;;
+            *) said="not everything was checked, so this is not a clean result: the log says what was not" ;;
+          esac
+          echo "::warning title=Security::$said"
+          [ "$REPORT_ONLY" = true ] || exit "$code"
+      # It fails when something blocks or was not checked, so that GitHub tells someone. It holds up no change.
+      - name: The daily check
+        if: github.event_name == 'schedule'
+        run: python3 "$CATALYST" security watch
