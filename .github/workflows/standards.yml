@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   standards:
-    uses: cantica-tech/standards/.github/workflows/lint.yml@v0.1.3
+    uses: cantica-tech/standards/.github/workflows/lint.yml@1155ba1591636f265a3809fa4ce3cf8257955819 # v0.1.3
     with:
       ref: v0.1.3
       typecheck: true
