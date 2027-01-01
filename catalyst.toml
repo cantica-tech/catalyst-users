@@ -9,7 +9,7 @@ created_by = "Olivier Steck"
 updated = "2027-01-01"
 
 [catalyst]
-kernel = "0.144.0"
+kernel = "0.144.1"
 module = "software-engineering"
 agent = "claude-code"
 
